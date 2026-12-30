@@ -30,6 +30,7 @@ and the signature-header option. The experiments stay here as a record; the code
 | [07-benchmark-apps.md](07-benchmark-apps.md) | Official runs and E12e: every variant scored on AppsRetrieval |
 | [08-latency-and-cost.md](08-latency-and-cost.md) | CPU query latency and CPU indexing cost |
 | [09-decisions-and-incidents.md](09-decisions-and-incidents.md) | Incidents, council advice on rerankers, open decisions |
+| [10-version-search.md](10-version-search.md) | E13 searching any commit and all versions at once |
 
 ## The three systems side by side
 

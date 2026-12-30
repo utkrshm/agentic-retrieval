@@ -6,7 +6,9 @@ experiment. Written 2026-10-04.
 ## Where things stand
 
 - Branch `feat/v1` (local; nothing has been pushed). It starts from the initial scaffold.
-- Built and tested (51 tests): the tree-sitter chunker (Python, JavaScript, TypeScript, TSX), the vector cache, an exact FAISS
+- Search at any commit and across all versions (`commits.py`, `history.py`, `scripts/search_versions.py`, the version picker in the
+  UI) is built on the local branch `feat/version-search`; see `experiments/10-version-search.md`.
+- Built and tested (85 tests): the tree-sitter chunker (Python, JavaScript, TypeScript, TSX), the vector cache, an exact FAISS
   index per model, the gated BM25 lane with test-file scope, the `FusionSearcher` (Gemma top-50 re-scored by jina-code, Gemma
   and BM25), the demo backend that opens a GitHub repository, and the official-format benchmark run.
 - The Reflex demo UI (`main.py`, `rxconfig.py`, `assets/`, the `reflex` dependency) was built last and is being tested by hand.
@@ -63,4 +65,4 @@ The README has every command as its own block. The labelled repositories are clo
   submission; it is not yet run through MTEB.
 - A fresh third set of labelled questions is needed before any final claim: both current sets are exposed.
 - Whether to revisit an agent loop (planning, searching, reading, refining); the council advised against it without an LLM.
-- Search across commits: per-commit manifests, grouping near-duplicate versions across commits, "as of version X" search.
+- How well *old* code is found has no labelled questions yet: E13 only measures what searching all versions costs for current code.

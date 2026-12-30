@@ -63,7 +63,8 @@ exists because a document mentions it. If implementation and docs disagree, say 
 code. The settled search is implemented as `FusionSearcher` (`src/coderet/index/fusion.py`) on top of `Searcher`
 (test scope and the gated BM25 lane); the demo backend is `src/coderet/demo/` and the UI is `main.py` (Reflex). The
 experiment scripts (`scripts/fusion_repo.py`, `two_stage_repo.py`, `apps_two_stage.py`) produced the numbers in
-`docs/experiments/`. Search across commits (per-commit manifests, grouping near-duplicate versions) is planned, not built.
+`docs/experiments/`. Version search is implemented: `src/coderet/index/commits.py` reads any commit from git and
+`src/coderet/index/history.py` searches all versions (`HistorySearcher`); `open_version` is the entry point for both.
 
 ## Environment and commands
 
@@ -77,6 +78,8 @@ uv sync --group dev
 uv run pytest                                              # no downloads, GPU or dataset needed
 uv run python scripts/run_mteb.py [--model embeddinggemma-300m]   # official-format AppsRetrieval run
 uv run python scripts/index_repo.py <repo> --out outputs/index/<name> [--model embeddinggemma-300m]
+uv run python scripts/search_versions.py <repo> "question" [--at REF] [--history N]   # any commit, or all versions
+uv run python scripts/eval_versions.py <repo> <queries.json> --history N   # E13: cost of searching all versions
 uv run reflex run --env prod --single-port                 # demo UI (Reflex; use --env prod, log to reflex.log)
 uv run python scripts/ablate_repo.py --queries eval/<repo>/queries.json --index a=<dir> ...
 uv run python scripts/fusion_repo.py                       # learned fusion, cross-repo (needs both repos' indexes)
@@ -103,7 +106,11 @@ time anything while another heavy job runs.
   syntax-tree hash. Never mix vectors of different models or precisions in one index.
 - Both indexes of a repository must hold identical units in the same order (scripts assert this); rebuild both when
   chunking changes.
-- Filter candidates (test scope, later version scope) before the top-k, never after.
+- Filter candidates (test scope) and group versions of a function before the top-k, never after.
+- Store nothing per commit. Units are keyed by (path, git blob) and the chunker's own fingerprint, vectors by embedded text.
+  An index of a commit must equal a fresh index of it, and a history of one commit must search like that commit
+  (`tests/test_versions.py`).
+- Cache writers append to a file of their own; never rewrite or delete existing cache files.
 - Change dependencies intentionally and update the lockfile with them. Do not upgrade the pinned MTEB version.
 
 ## Evaluation and experiment discipline

@@ -4,7 +4,8 @@ Video Demo Link: https://www.loom.com/share/d2efb905b1b04ebb873c2b4f3b7672c1
 
 Team Sunday Wasters' for Theme 01 of the Samsung PRISM GenAI Hackathon 2026: natural-language-to-code retrieval. Given a question such
 as "where is the retry logic for failed tool calls?", the system ranks the functions, methods and statement blocks of a code
-repository and returns the best matches as `file:line` ranges, with a link to each on GitHub.
+repository and returns the best matches as `file:line` ranges, with a link to each on GitHub. It searches the latest commit, any
+other commit, tag or branch, or every version of the code in the history at once, and never embeds the same code twice.
 
 Query-time inference runs on CPU only. A GPU is optional and only used offline, to embed a repository's code ahead of time.
 Search combines two open-weight embedding models (embeddinggemma-300m and jina-code-embeddings-0.5b), an exact FAISS index per
@@ -89,11 +90,39 @@ uv run python scripts/index_repo.py ../prism-test-repos/node-red --out outputs/i
 
 ### Run the demo
 
-A Reflex web app: paste a GitHub link, the repository is cloned and indexed on the CPU, then ask questions. Open http://localhost:3000 once the server
-reports it is running.
+A Reflex web app: paste a GitHub link, choose the latest commit, one commit, tag or branch, or all versions, and ask questions once it is indexed
+(on the CPU). Open http://localhost:3000 once the server reports it is running.
 
 ```bash
 uv run reflex run --env prod --single-port
+```
+
+### Search any version of a local repository
+
+Reads commits from git, so the working tree is neither used nor changed. The first command searches one commit, tag or branch;
+the second searches every version in the last 200 commits (`--history 0` for the full history) and lists the versions of each result.
+
+```bash
+uv run python scripts/search_versions.py ../some-repo "where are failed uploads retried" --at v1.2.0
+```
+
+```bash
+uv run python scripts/search_versions.py ../some-repo "where are failed uploads retried" --history 200
+```
+
+A long history is best embedded once on a GPU; leave the question out to only do that:
+
+```bash
+uv run python scripts/search_versions.py ../some-repo --history 0 --device cuda
+```
+
+### Evaluate version search
+
+The labelled questions against one commit, all versions grouped by function, and all versions ungrouped. The repository needs its
+history (`git fetch --unshallow` in a shallow clone).
+
+```bash
+uv run python scripts/eval_versions.py ../prism-test-repos/node-red eval/node-red/queries.json --history 0
 ```
 
 ### Inspect the chunker on a repository
@@ -199,6 +228,20 @@ Per query (CPU, fp32 PyTorch)
   5. Top-10 units, each with path, kind, qualified name, line range and a GitHub link.
 ```
 
+### Versions
+
+```text
+git lists the files of every commit with a content id (blob); nothing is stored per commit, so nothing goes stale
+  .cache/units     (path, blob)            --> units      a file version is parsed once
+  .cache/vectors   (model, embedded text)  --> vector     a piece of code is embedded once
+
+one commit     files of the commit --> units --> vectors --> the search above, identical to a fresh index of that commit
+all versions   changes between commits --> every distinct unit, with the first and last commit that hold it
+               a changed unit is linked to the unit it replaced (same file and name, else moved code) --> one lineage per function
+               the search above ranks lineages: 50 candidate functions, all their versions scored, the best version counts
+               a result shows its newest version that scores within 0.05 of the best, and lists the others
+```
+
 Gemma and jina-code have complementary failure modes on code repositories: Gemma's top-10 almost always contains an answer
 but it places the first correct unit at rank 1 less often than jina-code, which orders the top better. The blend keeps
 Gemma's candidate pool, jina-code's ordering and, on identifier-bearing queries, the lexical evidence. The weights (0.7 and
@@ -257,8 +300,9 @@ src/coderet/
   config.py           model registry (jina-code, embeddinggemma) and run fingerprints
   chunking/           tree-sitter chunker and file discovery
   embed/              PyTorch fp32 backend and an output sanity check
-  index/              vector cache, FAISS index, BM25 and rank fusion, Searcher, FusionSearcher
-  demo/               clone and index a repository, search engine for the UI
+  index/              vector cache, FAISS index, BM25 and rank fusion, Searcher, FusionSearcher;
+                      commits.py reads any commit from git, history.py searches all versions
+  demo/               download and index any version of a GitHub repository, search engine for the UI
   eval/               hit rule and metrics for labelled questions
   mteb_adapters/      PrePostPipelineEncoder for the official benchmark
 scripts/              one script per command above
@@ -272,4 +316,6 @@ docs/                 architecture, experiments, handoff, the two hackathon PDFs
 - The search runs two models on every query and keeps both in memory (about 3 GB of weights).
 - A small GPU can run out of memory while indexing; index on the CPU instead with `--device cpu`.
 - Indexing a new repository from scratch on the CPU takes about ten minutes per thousand units; vectors are cached by the exact
-  embedded text, so repeating a repository is free.
+  embedded text, so repeating a repository is free and another version costs only the code that differs.
+- Linking versions of a function is exact for edits in place and for unchanged code that moved. A function renamed in place starts a
+  new lineage, and unnamed top-level code is linked by similarity. Moving a file re-embeds it: the path is part of the embedded text.

@@ -1,0 +1,249 @@
+{
+ "repo": "node-red/node-red",
+ "commit": "cd05a9a38b797b790b2781619f85ee6ee129283c",
+ "created": "2026-12-31",
+ "how_made": "20 functions drawn at random (seed 13) from the 51 named, non-test functions of 250 to 1,500 characters that were in some commit since July 2021 and whose name is nowhere in the labelled commit. Questions written by an AI agent (Claude) from the removed code alone, before any retrieval result was seen. None was dropped or reworded.",
+ "hit_rule": "a result hits if one of its versions has the gold path and qualified name",
+ "queries": [
+  {
+   "id": "r01",
+   "split": "holdout",
+   "category": "removed",
+   "query": "show a tooltip listing a node's validation errors when hovering over its error badge",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/view.js",
+     "qualname": "errorBadgeMouseEnter"
+    }
+   ]
+  },
+  {
+   "id": "r02",
+   "split": "holdout",
+   "category": "removed",
+   "query": "activate a sidebar tab by id, falling back to the first tab the user last had selected",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/sidebar.js",
+     "qualname": "showSidebar"
+    }
+   ]
+  },
+  {
+   "id": "r03",
+   "split": "holdout",
+   "category": "removed",
+   "query": "build the separator, tab bar, content, footer and shade elements of a sidebar",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/sidebar.js",
+     "qualname": "setupSidebar"
+    }
+   ]
+  },
+  {
+   "id": "r04",
+   "split": "holdout",
+   "category": "removed",
+   "query": "hide or show a sidebar and restore the selected buttons of its top and bottom tab bars",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/sidebar.js",
+     "qualname": "toggleSidebar"
+    }
+   ]
+  },
+  {
+   "id": "r05",
+   "split": "holdout",
+   "category": "removed",
+   "query": "switch the debug sidebar filter option and slide the node list open when filtering by selected nodes",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/nodes/core/common/lib/debug/debug-utils.js",
+     "qualname": "filterButtonHandler"
+    }
+   ]
+  },
+  {
+   "id": "r06",
+   "split": "holdout",
+   "category": "removed",
+   "query": "middleware that clones the request stream to keep the raw body for some routes",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/nodes/core/network/21-httpin.js",
+     "qualname": "module.exports.setupRawBodyCapture"
+    }
+   ]
+  },
+  {
+   "id": "r07",
+   "split": "holdout",
+   "category": "removed",
+   "query": "recursively list every sub-directory of a directory for the watch node",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/nodes/core/storage/23-watch.js",
+     "qualname": "module.exports.getAllDirs"
+    }
+   ]
+  },
+  {
+   "id": "r08",
+   "split": "holdout",
+   "category": "removed",
+   "query": "look up an http header value by name ignoring upper and lower case",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/nodes/core/network/21-httprequest.js",
+     "qualname": "module.exports.HTTPRequest.getHeaderValue"
+    }
+   ]
+  },
+  {
+   "id": "r09",
+   "split": "holdout",
+   "category": "removed",
+   "query": "deselect a group and remove the nodes it contains from the moving set",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/view.js",
+     "qualname": "deselectGroup"
+    }
+   ]
+  },
+  {
+   "id": "r10",
+   "split": "holdout",
+   "category": "removed",
+   "query": "change the cursor to a grab hand while the spacebar is held down for zoom mode",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/view.js",
+     "qualname": "handleSpacebarToggle"
+    }
+   ]
+  },
+  {
+   "id": "r11",
+   "split": "holdout",
+   "category": "removed",
+   "query": "save which tab buttons are in the top and bottom bars of the primary and secondary sidebars",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/sidebar.js",
+     "qualname": "exportSidebarState"
+    }
+   ]
+  },
+  {
+   "id": "r12",
+   "split": "holdout",
+   "category": "removed",
+   "query": "leave the currently active group and mark it as no longer active",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/view.js",
+     "qualname": "exitActiveGroup"
+    }
+   ]
+  },
+  {
+   "id": "r13",
+   "split": "holdout",
+   "category": "removed",
+   "query": "create the form that lists a subflow's environment properties in the edit dialog",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/subflow.js",
+     "qualname": "buildPropertiesForm"
+    }
+   ]
+  },
+  {
+   "id": "r14",
+   "split": "holdout",
+   "category": "removed",
+   "query": "detach nodes from their parent group while dragging when the alt key is pressed",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/view.js",
+     "qualname": "handleAltToggle"
+    }
+   ]
+  },
+  {
+   "id": "r15",
+   "split": "holdout",
+   "category": "removed",
+   "query": "mqtt client constructor with default port 1883 and a wrapping message id counter",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/nodes/core/network/lib/mqtt.js",
+     "qualname": "MQTTClient"
+    }
+   ]
+  },
+  {
+   "id": "r16",
+   "split": "holdout",
+   "category": "removed",
+   "query": "pause and resume the stream of debug messages and swap the play and pause icon",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/nodes/core/common/lib/debug/debug-utils.js",
+     "qualname": "toggleDebugflow"
+    }
+   ]
+  },
+  {
+   "id": "r17",
+   "split": "holdout",
+   "category": "removed",
+   "query": "compare two flow configurations and work out which nodes were added, deleted, changed or moved",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/diff.js",
+     "qualname": "generateDiff"
+    }
+   ]
+  },
+  {
+   "id": "r18",
+   "split": "holdout",
+   "category": "removed",
+   "query": "start listening to mouse movement once the browser grants pointer lock on the canvas",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/ui/view_copy.js",
+     "qualname": "changeCallback"
+    }
+   ]
+  },
+  {
+   "id": "r19",
+   "split": "holdout",
+   "category": "removed",
+   "query": "remove a user's session in multiplayer and mark them inactive after five seconds without a connection",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/multiplayer.js",
+     "qualname": "removeUserConnection"
+    }
+   ]
+  },
+  {
+   "id": "r20",
+   "split": "holdout",
+   "category": "removed",
+   "query": "keep the users list of the config nodes a node refers to up to date",
+   "gold": [
+    {
+     "path": "packages/node_modules/@node-red/editor-client/src/js/nodes.js",
+     "qualname": "updateConfigNodeUsers"
+    }
+   ]
+  }
+ ]
+}
