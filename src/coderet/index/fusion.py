@@ -20,7 +20,10 @@ import numpy as np
 
 from coderet.chunking import Unit
 from coderet.index.repo_index import RepoIndex
-from coderet.index.search import Searcher, wants_tests
+from coderet.index.search import Searcher
+
+
+BETA, GAMMA, POOL = 0.7, 0.25, 50
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class FusionHit:
     gemma: float  # cosine in the embeddinggemma space
     bm25: float | None  # raw BM25 score when the lexical gate fired, else None
     unit: Unit
+    versions: tuple = ()  # history.Version, newest first; only filled when searching across commits
 
 
 @dataclass
@@ -52,9 +56,13 @@ def _minmax(x: np.ndarray) -> np.ndarray:
     return (x - x.min()) / span if span > 1e-9 else np.zeros_like(x)
 
 
+def blend(jina: np.ndarray, gemma: np.ndarray, bm25: np.ndarray, beta: float, g: float) -> np.ndarray:
+    return (1 - g) * (beta * _minmax(jina) + (1 - beta) * _minmax(gemma)) + g * _minmax(bm25)
+
+
 class FusionSearcher:
     def __init__(self, gemma_index: RepoIndex, jina_index: RepoIndex, gemma_encoder, jina_encoder,
-                 beta: float = 0.7, gamma: float = 0.25, pool: int = 50, tests: str = "auto") -> None:
+                 beta: float = BETA, gamma: float = GAMMA, pool: int = POOL, tests: str = "auto") -> None:
         gkeys = [_unit_key(u) for u in gemma_index.units]
         jkeys = [_unit_key(u) for u in jina_index.units]
         if set(gkeys) != set(jkeys) or len(gkeys) != len(jkeys):
@@ -78,8 +86,7 @@ class FusionSearcher:
         t2 = time.perf_counter()
         jv = np.asarray(self.jina_encoder.embed([query], "query"))[0]
         t3 = time.perf_counter()
-        mode = tests or self._searcher.tests
-        included = mode == "include" or (mode == "auto" and wants_tests(query))
+        included = self._searcher.includes_tests(query, tests)
         if not pool:
             return FusionResult(query, [], gate, included, 0, {"total": (time.perf_counter() - t0) * 1000})
         gc = np.array([float(self.gemma_index.vectors[self._gpos[_unit_key(h.unit)]] @ gv) for h in pool])
@@ -89,8 +96,7 @@ class FusionSearcher:
             bm = np.array([float(lex[self._gpos[_unit_key(h.unit)]]) for h in pool])
         else:
             bm = np.zeros(len(pool))
-        g = self.gamma if gate else 0.0
-        s = (1 - g) * (self.beta * _minmax(jc) + (1 - self.beta) * _minmax(gc)) + g * _minmax(bm)
+        s = blend(jc, gc, bm, self.beta, self.gamma if gate else 0.0)
         order = np.argsort(-s, kind="stable")[:k]
         hits = [FusionHit(r + 1, float(s[i]), float(jc[i]), float(gc[i]), float(bm[i]) if gate else None, pool[i].unit)
                 for r, i in enumerate(order)]
