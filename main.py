@@ -2,9 +2,9 @@
 
     uv run reflex run --env prod --single-port
 
-Backend: coderet.demo.Engine. Repositories that were indexed ahead of time (BrowserOS, Node-RED) open from their stored
-indexes; any other public GitHub repository is cloned and indexed on the CPU. Search is the Gemma, jina-code and BM25
-fusion on CPU.
+Backend: coderet.demo.Engine. A public GitHub repository is downloaded and indexed on the CPU, at its latest commit, at any
+other commit, tag or branch, or across all versions in its recent history. Code that was embedded before is never embedded
+again. Search is the Gemma, jina-code and BM25 fusion on CPU.
 """
 
 from __future__ import annotations
@@ -27,6 +27,16 @@ PAD = "24px"  # one padding for every container; sections are separated by one g
 GAP = "32px"
 PAGE_W = "90%"  # the whole page
 RESULTS_W = "80%"  # search results: the central 80% of the page width
+LATEST, ONE, ALL = "Latest commit", "One commit, tag or branch", "All versions"
+HISTORY = ["20 commits", "50 commits", "200 commits", "1000 commits", "Full history"]
+
+
+class VersionRow(TypedDict):
+    label: str
+    since: str
+    commit: str
+    subject: str
+    url: str
 
 
 class Card(TypedDict):
@@ -42,14 +52,21 @@ class Card(TypedDict):
     code: str
     hidden: int
     url: str
+    removed: bool
+    outdated: bool
+    versions: list[VersionRow]
 
 
 class State(rx.State):
     link: str = ""
+    scope: str = LATEST
+    ref: str = ""
+    history: str = HISTORY[1]
     repo_key: str = ""
     repo_label: str = ""
     repo_commit: str = ""
     repo_units: str = ""
+    repo_commits: int = 1
     ready: bool = False
     loading: bool = False
     opening: bool = False
@@ -69,6 +86,18 @@ class State(rx.State):
     @rx.event
     def set_link(self, value: str):
         self.link = value
+
+    @rx.event
+    def set_scope(self, value: str):
+        self.scope = value
+
+    @rx.event
+    def set_ref(self, value: str):
+        self.ref = value
+
+    @rx.event
+    def set_history(self, value: str):
+        self.history = value
 
     @rx.event
     def set_query(self, value: str):
@@ -109,10 +138,15 @@ class State(rx.State):
             link = self.link.strip()
             if not link or self.opening:
                 return
+            ref = self.ref.strip() if self.scope == ONE else ""
+            if self.scope == ONE and not ref:
+                self.open_error = "Name a commit, tag or branch."
+                return
+            commits = 1 if self.scope != ALL else 0 if self.history == HISTORY[-1] else int(self.history.split()[0])
             self.opening, self.open_error, self.open_message = True, "", "Loading models" if not self.ready else "Opening the repository"
         while not engine.ready:  # the models load once at page open
             await asyncio.sleep(0.3)
-        task = asyncio.create_task(asyncio.to_thread(engine.index, link))
+        task = asyncio.create_task(asyncio.to_thread(engine.index, link, ref, commits))
         while not task.done():
             await asyncio.sleep(0.4)
             async with self:
@@ -126,8 +160,8 @@ class State(rx.State):
             return
         async with self:
             self.repo_key, self.repo_label, self.repo_commit = repo.key, repo.label, repo.commit[:7]
-            self.repo_units = f"{repo.units:,}"
-            self.opening, self.query, self.results, self.searched, self.error = False, "", [], False, ""
+            self.repo_units, self.repo_commits = f"{repo.units:,}", repo.commits
+            self.opening, self.results, self.searched, self.error = False, [], False, ""
 
     @rx.event
     def cancel_open(self):
@@ -136,13 +170,14 @@ class State(rx.State):
     @rx.event
     def change_repo(self):
         self.repo_key, self.link, self.query, self.results, self.searched, self.error = "", "", "", [], False, ""
+        self.scope, self.ref, self.open_error = LATEST, "", ""
 
     # ---- search ----------------------------------------------------------------------------------
     @rx.event(background=True)
     async def run_search(self):
         async with self:
             query, key, mode, k = self.query.strip(), self.repo_key, self.tests_mode, int(self.n_results)
-            if not query or not key or self.searching:
+            if not query or not key or self.searching or self.opening:
                 return
             self.searching, self.error = True, ""
         try:
@@ -172,6 +207,35 @@ def title_bar() -> rx.Component:
                                 text_align="center"), width="100%")
 
 
+def version_picker() -> rx.Component:
+    return rx.vstack(
+        rx.hstack(
+            label("Search in"),
+            rx.select([LATEST, ONE, ALL], value=State.scope, on_change=State.set_scope, size="2", disabled=State.opening,
+                      aria_label="Which versions to search"),
+            rx.cond(State.scope == ONE,
+                    rx.input(placeholder="v1.2.0, main or a full commit id", value=State.ref, on_change=State.set_ref,
+                             on_key_down=State.link_key_down, size="2", width="380px", disabled=State.opening,
+                             aria_label="Commit, tag or branch")),
+            rx.cond(State.scope == ALL,
+                    rx.select(HISTORY, value=State.history, on_change=State.set_history, size="2", disabled=State.opening,
+                              aria_label="How much history")),
+            spacing="3", align="center", wrap="wrap"),
+        rx.cond(State.scope == ALL,
+                rx.text("The first time, every distinct version of the code is embedded, which can take a while. After that, only what is new.",
+                        size="2", color="var(--gray-10)")),
+        spacing="2", width="100%")
+
+
+def opening_status() -> rx.Component:
+    return rx.fragment(
+        rx.cond(State.opening,
+                rx.hstack(rx.spinner(size="2"), rx.text(State.open_message, size="3", color="var(--gray-11)"),
+                          rx.button("Cancel", on_click=State.cancel_open, variant="ghost", size="2", color_scheme="gray"),
+                          spacing="3", align="center")),
+        rx.cond(State.open_error != "", rx.callout(State.open_error, icon="triangle-alert", color_scheme="red", width="100%")))
+
+
 def link_form() -> rx.Component:
     return panel(
         label("Repository"),
@@ -183,11 +247,7 @@ def link_form() -> rx.Component:
                       rx.cond(State.opening, "Opening", "Open repository"), class_name="search-button",
                       on_click=State.open_repo, size="3", disabled=State.opening, flex_shrink="0"),
             width="100%", spacing="3"),
-        rx.cond(State.opening,
-                rx.hstack(rx.spinner(size="2"), rx.text(State.open_message, size="3", color="var(--gray-11)"),
-                          rx.button("Cancel", on_click=State.cancel_open, variant="ghost", size="2", color_scheme="gray"),
-                          spacing="3", align="center")),
-        rx.cond(State.open_error != "", rx.callout(State.open_error, icon="triangle-alert", color_scheme="red", width="100%")))
+        version_picker(), opening_status())
 
 
 def repo_bar() -> rx.Component:
@@ -196,10 +256,17 @@ def repo_bar() -> rx.Component:
             rx.icon("git-branch", size=22, color="var(--gray-11)"),
             rx.text(State.repo_label, size="4", weight="bold"),
             rx.text("commit " + State.repo_commit, size="3", color="var(--gray-11)", font_family=MONO),
+            rx.cond(State.repo_commits > 1,
+                    rx.text("all versions in " + State.repo_commits.to_string() + " commits", size="3", color="var(--gray-11)",
+                            font_family=MONO)),
             rx.text(State.repo_units + " units", size="3", color="var(--gray-11)", font_family=MONO),
             rx.spacer(),
-            rx.button("Change repository", on_click=State.change_repo, variant="soft", color_scheme="gray", size="2"),
-            width="100%", align="center", spacing="4", wrap="wrap"))
+            rx.button("Change repository", on_click=State.change_repo, variant="soft", color_scheme="gray", size="2",
+                      disabled=State.opening),
+            width="100%", align="center", spacing="4", wrap="wrap"),
+        rx.hstack(version_picker(), rx.button("Switch version", on_click=State.open_repo, size="2", disabled=State.opening,
+                                              flex_shrink="0"), width="100%", spacing="4", align="start"),
+        opening_status())
 
 
 def question_panel() -> rx.Component:
@@ -211,7 +278,7 @@ def question_panel() -> rx.Component:
                      width="100%", font_size="16px", auto_focus=True),
             rx.button(rx.cond(State.searching, rx.spinner(size="2"), rx.icon("arrow-right", size=18)), "Search",
                       class_name="search-button", on_click=State.run_search, size="3",
-                      disabled=State.searching | ~State.ready, flex_shrink="0"),
+                      disabled=State.searching | State.opening | ~State.ready, flex_shrink="0"),
             width="100%", spacing="3"),
         rx.hstack(label("Test files"),
                   rx.select(["auto", "include", "exclude"], value=State.tests_mode, on_change=State.set_tests_mode, size="2"),
@@ -219,6 +286,23 @@ def question_panel() -> rx.Component:
                   label("Results"),
                   rx.select(["1", "5", "10"], value=State.n_results, on_change=State.set_n_results, size="2"),
                   spacing="3", align="center", wrap="wrap"))
+
+
+def version_row(v: rx.Var) -> rx.Component:
+    return rx.hstack(
+        rx.text(v["label"], size="2", weight="medium", min_width="130px"),
+        rx.text("since " + v["since"], size="2", color="var(--gray-11)", white_space="nowrap"),
+        rx.link(v["commit"], href=v["url"], is_external=True, size="2", font_family=MONO),
+        rx.text(v["subject"], size="2", color="var(--gray-10)", truncate=True),
+        width="100%", spacing="4", align="baseline")
+
+
+def version_list(r: rx.Var) -> rx.Component:
+    versions = r["versions"].to(list[VersionRow])
+    return rx.cond(versions.length() > 1, rx.el.details(
+        rx.el.summary(rx.text(versions.length().to_string() + " versions of this code", size="2", as_="span"), cursor="pointer"),
+        rx.vstack(rx.foreach(versions, version_row), spacing="2", padding_top="12px", max_height="320px", overflow_y="auto"),
+        width="100%"))
 
 
 def result_card(r: rx.Var) -> rx.Component:
@@ -232,6 +316,8 @@ def result_card(r: rx.Var) -> rx.Component:
                     spacing="0", align="baseline", wrap="wrap"),
                 rx.hstack(
                     rx.badge(r["kind"], variant="soft", color_scheme="gray", size="1"),
+                    rx.cond(r["removed"], rx.badge("no longer in the code", variant="soft", color_scheme="red", size="1"),
+                            rx.cond(r["outdated"], rx.badge("older version", variant="soft", color_scheme="amber", size="1"))),
                     rx.text(r["name"], size="2", color="var(--gray-12)", font_family=MONO),
                     rx.text("lines " + r["start"].to_string() + " to " + r["end"].to_string(), size="1", color="var(--gray-10)"),
                     spacing="2", align="center", wrap="wrap"),
@@ -245,6 +331,7 @@ def result_card(r: rx.Var) -> rx.Component:
                width="100%", overflow_x="auto", border_radius="8px"),
         rx.cond(r["hidden"] > 0, rx.text("+ " + r["hidden"].to_string() + " more lines in this unit", size="1",
                                          color="var(--gray-10)")),
+        version_list(r),
         class_name="result-card", style={"--i": r["rank"]}, spacing="4", width="100%", min_width="0", padding=PAD,
         border=LINE, border_radius=R_BOX, background=PANEL, align="start",
         border_left=rx.cond(r["rank"] == 1, "3px solid var(--accent-9)", LINE))

@@ -1,27 +1,26 @@
-"""Open a GitHub repository for the demo: clone it and index it on the CPU with both models.
+"""Open a GitHub repository, at one commit or across many, and index it on the CPU with both models.
 
-A public GitHub link is cloned (shallow) and embedded with Gemma and jina-code on the CPU; vectors already in the on-disk
-cache (keyed by the exact embedded text) cost nothing, new ones take roughly 0.2 s (Gemma) plus 0.45 s (jina-code) per unit
-on a laptop CPU. ``progress`` exposes only the current step for a status line.
+Commits are fetched without a working tree and read straight from git. File versions already parsed and texts already
+embedded are taken from disk, so opening another version costs only what is new in it; a new unit takes roughly
+0.2 s (Gemma) plus 0.45 s (jina-code) on a laptop CPU. ``progress`` exposes the current step for a status line.
 """
 
 from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from urllib.parse import quote
 
-from coderet.chunking import MAX_CHARS, Unit, chunk_file, iter_source_files
-from coderet.config import EMBEDDINGGEMMA, JINA_CODE, fingerprint
-from coderet.index import FusionSearcher, RepoIndex, VectorCache
+from coderet.index import FusionSearcher, HistorySearcher, open_version
+from coderet.index.commits import resolve
 
-MIN_CHARS = 60
 BATCH = 8
+FULL = 2147483647  # git's own "infinite depth"
 _GITHUB = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?(?:[#?].*)?$")
 
 
@@ -31,9 +30,8 @@ class IndexingCancelled(Exception):
 
 @dataclass(frozen=True)
 class Progress:
-    stage: str = "idle"  # idle | cloning | chunking | embedding | finishing | done | error | cancelled
+    stage: str = "idle"  # idle | fetching | indexing | done | error | cancelled
     message: str = ""
-    units: int = 0
     error: str = ""
 
 
@@ -44,15 +42,16 @@ class IndexedRepo:
     commit: str
     units: int
     files: int
+    commits: int  # how many commits the search covers
     seconds: float
-    searcher: FusionSearcher = field(repr=False, compare=False)
+    searcher: FusionSearcher | HistorySearcher = field(repr=False, compare=False)
 
     @property
     def github(self) -> str:
         return f"https://github.com/{self.label}"
 
-    def file_url(self, path: str, start: int, end: int) -> str:
-        return f"{self.github}/blob/{self.commit}/{path}#L{start}-L{end}"
+    def file_url(self, path: str, start: int, end: int, commit: str = "") -> str:
+        return f"{self.github}/blob/{commit or self.commit}/{quote(path)}#L{start}-L{end}"
 
 
 def parse_github_url(text: str) -> tuple[str, str]:
@@ -66,10 +65,12 @@ def parse_github_url(text: str) -> tuple[str, str]:
 class RepositoryIndexer:
     """One job at a time; ``progress`` can be polled from another thread."""
 
+    remote = "https://github.com/{owner}/{name}.git"
+
     def __init__(self, gemma_backend, jina_backend, cache_root: Path = Path(".cache/vectors"),
-                 repos_dir: Path = Path(".cache/repos")) -> None:
+                 repos_dir: Path = Path(".cache/repos"), units_root: Path = Path(".cache/units")) -> None:
         self.gemma_backend, self.jina_backend = gemma_backend, jina_backend
-        self.cache_root, self.repos_dir = cache_root, repos_dir
+        self.cache_root, self.repos_dir, self.units_root = cache_root, repos_dir, units_root
         self._progress = Progress()
         self._lock = threading.Lock()
         self._cancel = threading.Event()
@@ -86,75 +87,97 @@ class RepositoryIndexer:
     def cancel(self) -> None:
         self._cancel.set()
 
-    def _check(self) -> None:
+    def _step(self, step: str, done: int, total: int) -> None:
         if self._cancel.is_set():
             raise IndexingCancelled()
+        self._set(stage="indexing", message=f"{step}: {done:,} of {total:,}")
 
-    # ---- clone and index ---------------------------------------------------------------------------
-    def clone(self, owner: str, name: str) -> tuple[Path, str]:
-        dest = self.repos_dir / f"{owner}__{name}"
-        url = f"https://github.com/{owner}/{name}.git"
-        self.repos_dir.mkdir(parents=True, exist_ok=True)
-        env = {"GIT_TERMINAL_PROMPT": "0", "PATH": os.environ.get("PATH", "")}
-        if (dest / ".git").exists():
-            r = subprocess.run(["git", "-C", str(dest), "fetch", "--depth", "1", "--quiet", "origin"], capture_output=True,
-                               text=True, env=env, timeout=600)
-            if r.returncode == 0:
-                subprocess.run(["git", "-C", str(dest), "reset", "--hard", "--quiet", "FETCH_HEAD"], capture_output=True,
-                               env=env, timeout=120)
-            else:
-                shutil.rmtree(dest)
-        if not (dest / ".git").exists():
-            r = subprocess.run(["git", "clone", "--depth", "1", "--quiet", url, str(dest)], capture_output=True, text=True,
-                               env=env, timeout=900)
-            if r.returncode != 0:
-                last = (r.stderr.strip().splitlines() or ["git failed"])[-1]
-                raise RuntimeError(f"Could not clone the repository (is it public?): {last}")
-        commit = subprocess.run(["git", "-C", str(dest), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        return dest, commit
+    # ---- fetch -------------------------------------------------------------------------------------
+    def _git(self, repo: Path, *args: str, timeout: int = 60) -> str:
+        """Run git without ever prompting. The full environment is kept: git has no network on Windows without it."""
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, encoding="utf-8", errors="replace",
+                           env=env, timeout=timeout)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr.strip().splitlines() or ["git failed"])[-1])
+        return r.stdout.strip()
 
-    def index_checkout(self, repo: Path, label: str, commit: str, t_start: float) -> IndexedRepo:
-        """Chunk and embed an existing checkout with both models."""
-        self._set(stage="chunking", message="Reading the code")
-        units: list[Unit] = []
-        for path in iter_source_files(repo):
-            self._check()
-            file_units, _ = chunk_file(path, repo, MAX_CHARS, MIN_CHARS)
-            units.extend(file_units)
-        if not units:
-            raise RuntimeError("No Python, JavaScript or TypeScript code found in this repository.")
-        indexes = []
-        for step, (spec, backend, who) in enumerate(((EMBEDDINGGEMMA, self.gemma_backend, "Gemma"),
-                                                     (JINA_CODE, self.jina_backend, "jina-code")), 1):
-            self._check()
-            self._set(stage="embedding", units=len(units), message=f"Embedding {len(units):,} units with {who} ({step} of 2)")
-            cache = VectorCache(self.cache_root / fingerprint(spec, kind="document", precision="fp32"))
-            indexes.append(RepoIndex.build(repo, backend, spec, MAX_CHARS, cache, BATCH, log=lambda *_: None,
-                                           min_chars=MIN_CHARS, units=units))
-        self._set(stage="finishing", message="Opening the index")
-        gi, ji = indexes
-        searcher = FusionSearcher(gi, ji, self.gemma_backend, self.jina_backend)
-        return IndexedRepo(key=label.lower().replace("/", "__"), label=label, commit=commit, units=len(units),
-                           files=gi.meta["n_files"], seconds=time.perf_counter() - t_start, searcher=searcher)
+    def _find(self, repo: Path, url: str, ref: str) -> str:
+        """Commit id of a branch, tag or commit; branches and tags are looked up on the remote, never locally."""
+        names = [f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", f"refs/heads/{ref}"] if ref else ["HEAD"]
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", ref):
+            listed = dict(reversed(line.split("\t", 1)) for line in self._git(repo, "ls-remote", url, *names).splitlines())
+            for name in names:
+                if name in listed:
+                    return listed[name]
+            if not re.fullmatch(r"[0-9a-fA-F]{7,39}", ref):
+                raise ValueError(f"No branch or tag named {ref!r} in this repository." if ref else "This repository is empty.")
+        try:
+            return resolve(repo, ref)
+        except ValueError:
+            if len(ref) == 40:
+                return ref.lower()
+            raise ValueError(f"Commit {ref} is not downloaded yet: paste its full 40-character id.") from None
 
-    def index(self, link: str) -> IndexedRepo:
+    def _have(self, repo: Path, commit: str, commits: int) -> bool:
+        """Whether the newest ``commits`` commits up to ``commit`` (0: all) are here with none of them cut off."""
+        try:
+            resolve(repo, commit)
+        except ValueError:
+            return False
+        shallow = repo / ".git" / "shallow"
+        if commits == 1 or not shallow.exists():
+            return True
+        limit = [f"--max-count={commits}"] if commits else []
+        return not set(shallow.read_text().split()) & set(self._git(repo, "rev-list", "--topo-order", *limit, commit).split())
+
+    def fetch(self, owner: str, name: str, ref: str = "", commits: int = 1) -> tuple[Path, str]:
+        """Make sure a version (default: the newest) and the commits before it are on disk; returns (repo, commit id)."""
+        repo = self.repos_dir / f"{owner}__{name}"
+        url = self.remote.format(owner=owner, name=name)
+        if not (repo / ".git").exists():
+            repo.mkdir(parents=True, exist_ok=True)
+            self._git(repo, "init", "--quiet")
+        try:
+            commit = self._find(repo, url, ref)
+            if not self._have(repo, commit, commits):
+                shallow = (repo / ".git" / "shallow").exists()
+                if not shallow and self._git(repo, "for-each-ref", "--count=1"):
+                    depth = []  # the full history is here already: only what is new will be sent
+                else:
+                    depth = [f"--depth={FULL if commits == 0 else 1 if commits == 1 else commits + 1}"]
+                # the ref keeps the commits from being garbage-collected
+                self._git(repo, "fetch", "--quiet", "--no-tags", *depth, url, f"+{commit}:refs/coderet/{commit}", timeout=3600)
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"Could not download the repository (is it public?): {exc}") from None
+        return repo, commit
+
+    # ---- index -------------------------------------------------------------------------------------
+    def index_commit(self, repo: Path, label: str, commit: str, commits: int, t_start: float) -> IndexedRepo:
+        """Index one commit, or every version in the newest ``commits`` up to it (0: all), of a local repository."""
+        key = label.lower().replace("/", "__")
+        searcher = open_version(repo, commit, self.gemma_backend, self.jina_backend, self.cache_root, self.units_root / key,
+                                commits, BATCH, self._step)
+        meta = searcher.gemma_index.meta
+        covered = len(searcher.history.commits) if isinstance(searcher, HistorySearcher) else 1
+        return IndexedRepo(key=f"{key}@{commit}" + ("" if commits == 1 else f"~{commits}"), label=label, commit=commit,
+                           units=meta["n_units"], files=meta["n_files"], commits=covered,
+                           seconds=time.perf_counter() - t_start, searcher=searcher)
+
+    def index(self, link: str, ref: str = "", commits: int = 1) -> IndexedRepo:
         """Open a GitHub repository; raises IndexingCancelled, ValueError or RuntimeError."""
         self._cancel.clear()
         t_start = time.perf_counter()
-        self._progress = Progress(stage="cloning", message="Opening the repository")
+        self._set(stage="fetching", message="Downloading the repository", error="")
         try:
             owner, name = parse_github_url(link)
-            result = None
-            if result is None:
-                self._set(message="Cloning the repository")
-                repo, commit = self.clone(owner, name)
-                self._check()
-                result = self.index_checkout(repo, f"{owner}/{name}", commit, t_start)
+            repo, commit = self.fetch(owner, name, ref.strip(), commits)
+            result = self.index_commit(repo, f"{owner}/{name}", commit, commits, t_start)
         except IndexingCancelled:
             self._set(stage="cancelled", message="Cancelled")
             raise
         except Exception as exc:
             self._set(stage="error", message="Could not open the repository", error=str(exc))
             raise
-        self._set(stage="done", message="Ready", units=result.units)
+        self._set(stage="done", message="Ready")
         return result
