@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
@@ -57,8 +58,12 @@ class RepoIndex:
     def build(cls, repo: Path, encoder: DocumentEncoder, spec: ModelSpec = JINA_CODE,
               max_chars: int = MAX_CHARS, cache: VectorCache | None = None, batch: int = 64,
               log=print, min_chars: int = 0,
-              units: list[Unit] | None = None) -> RepoIndex:
-        """Chunk (unless ``units`` is given, e.g. shared between two models) and embed a checkout."""
+              units: list[Unit] | None = None, commit: str | None = None,
+              progress: Callable[[int, int], None] | None = None) -> RepoIndex:
+        """Chunk (unless ``units`` is given, e.g. shared between two models) and embed a checkout.
+
+        ``progress(done, total)`` is called before every batch and may raise to stop; finished batches stay cached.
+        """
         t0 = time.perf_counter()
         repo = repo.resolve()
         n_files = 0
@@ -78,19 +83,23 @@ class RepoIndex:
                       key=lambda kv: len(texts[kv[1]]))  # similar lengths together: less padding
         log(f"{len(units)} units from {n_files} files; {len(have)} cached vectors, {len(todo)} to embed")
         for s in range(0, len(todo), batch):
+            if progress is not None:
+                progress(s, len(todo))
             chunk = todo[s : s + batch]
             vecs = encoder.embed([texts[i] for _, i in chunk], "document")
+            if bad := validate_vectors(vecs):  # before caching: a bad vector must not outlive this run
+                raise ValueError(f"invalid vectors: {bad}")
             for (k, _), v in zip(chunk, vecs, strict=True):
                 have[k] = v
                 if cache is not None:
                     cache.put(k, v)
+            if cache is not None:
+                cache.save()
             if (s // batch) % 10 == 0:
                 log(f"  embedded {min(s + batch, len(todo))}/{len(todo)}  ({time.perf_counter() - t0:.0f}s)")
-        if cache is not None:
-            cache.save()
         vectors = np.vstack([have[k] for k in keys])
         meta = {
-            "repo": repo.name, "path": str(repo), "commit": _git_head(repo), "model": spec.hf_id,
+            "repo": repo.name, "path": str(repo), "commit": commit or _git_head(repo), "model": spec.hf_id,
             "revision": spec.revision, "fingerprint": fingerprint(spec, kind="document", precision="fp32"),
             "max_chars": max_chars, "min_chars": min_chars, "n_units": len(units), "n_files": n_files, "dim": int(vectors.shape[1]),
             "embedded_now": len(todo), "from_cache": len(keys) - len(todo),

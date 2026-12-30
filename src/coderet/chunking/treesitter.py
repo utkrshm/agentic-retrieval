@@ -25,10 +25,10 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cache
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import tree_sitter_javascript as _tsjs
 import tree_sitter_python as _tspy
@@ -37,6 +37,7 @@ from tree_sitter import Language, Node, Parser
 
 # jina-code was trained on sequences of 512 tokens (arXiv 2508.21290), about 2,000-2,500 chars of code.
 MAX_CHARS = 2500
+MIN_CHARS = 60  # statement groups with fewer non-blank characters are folded into a neighbour (docs/experiments, E10)
 MAX_FILE_BYTES = 1_000_000
 EXTENSIONS = {
     ".py": "python",
@@ -457,13 +458,17 @@ def chunk_file(path: Path, root: Path, max_chars: int = MAX_CHARS,
     return _Extractor(rel, data, lang, max_chars, min_chars).run(tree.root_node), tree.root_node.has_error
 
 
-def _looks_minified(path: Path) -> bool:
-    if path.name.endswith((".min.js", ".bundle.js")):
-        return True
-    with path.open("rb") as f:
-        head = f.read(4096)
-    lines = head.split(b"\n")
-    return len(head) > 2000 and max(len(x) for x in lines) > 1000
+def wanted_path(rel: PurePath, exts: Collection[str] = EXTENSIONS.keys(), skip: set[str] = SKIP_DIRS) -> bool:
+    """Whether a repo-relative path is source to index, judged by its name alone."""
+    return (rel.suffix.lower() in exts
+            # type declarations: no implementation to find
+            and not rel.name.endswith((".d.ts", ".d.mts", ".d.cts", ".min.js", ".bundle.js"))
+            and not any(part in skip for part in rel.parts[:-1]))
+
+
+def wanted_content(size: int, head: bytes) -> bool:
+    """Whether a file of this size and first 4,096 bytes is worth indexing (not huge, not minified)."""
+    return size <= MAX_FILE_BYTES and not (len(head) > 2000 and max(len(x) for x in head.split(b"\n")) > 1000)
 
 
 def _git_tracked(root: Path) -> list[Path] | None:
@@ -477,13 +482,10 @@ def _git_tracked(root: Path) -> list[Path] | None:
 
 
 def _wanted(p: Path, root: Path, exts: set[str], skip: set[str]) -> bool:
-    if p.suffix.lower() not in exts or not p.is_file() or p.is_symlink():
+    if not wanted_path(p.relative_to(root), exts, skip) or not p.is_file() or p.is_symlink():
         return False
-    if p.name.endswith((".d.ts", ".d.mts", ".d.cts")):  # type declarations: no implementation to find
-        return False
-    if any(part in skip for part in p.relative_to(root).parts[:-1]):
-        return False
-    return p.stat().st_size <= MAX_FILE_BYTES and not _looks_minified(p)
+    with p.open("rb") as f:
+        return wanted_content(p.stat().st_size, f.read(4096))
 
 
 def iter_source_files(root: Path, extensions: set[str] | None = None) -> Iterator[Path]:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -27,18 +28,31 @@ def vector_key(spec: ModelSpec, role: str, text: str, precision: str = "fp32") -
     return h.hexdigest()[:32]
 
 
+def _record(dim: int) -> np.dtype:
+    return np.dtype([("key", "V16"), ("vec", "<f4", (dim,))])
+
+
 class VectorCache:
-    """key -> float32 vector, persisted as keys.json + vectors.npy in one directory."""
+    """key -> float32 vector, persisted as append-only files of fixed-size (key, vector) records.
+
+    Every writer appends to a file of its own, so ``save`` costs only what is new, a crash loses at most the
+    record being written, and two processes sharing the directory cannot corrupt each other's vectors.
+    """
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
         self._vectors: dict[str, np.ndarray] = {}
+        self._unsaved: list[str] = []
+        self._writer = uuid.uuid4().hex
+        # files written before the append-only format: read, never modified
         keys_path, vec_path = self.directory / "keys.json", self.directory / "vectors.npy"
         if keys_path.exists() and vec_path.exists():
-            keys = json.loads(keys_path.read_text())
-            mat = np.load(vec_path)
+            keys, mat = json.loads(keys_path.read_text()), np.load(vec_path)
             if len(keys) == mat.shape[0]:
-                self._vectors = {k: mat[i] for i, k in enumerate(keys)}
+                self._vectors.update(zip(keys, mat, strict=True))
+        for path in sorted(self.directory.glob("*.vec")):  # <dim>-<writer>.vec
+            rows = np.fromfile(path, _record(int(path.name.split("-")[0])))  # a torn last record is not read
+            self._vectors.update(zip((k.tobytes().hex() for k in rows["key"]), rows["vec"], strict=True))
 
     def __len__(self) -> int:
         return len(self._vectors)
@@ -48,10 +62,17 @@ class VectorCache:
 
     def put(self, key: str, vec: np.ndarray) -> None:
         self._vectors[key] = np.asarray(vec, dtype="float32")
+        self._unsaved.append(key)
 
     def save(self) -> None:
+        """Append the vectors added since the last call."""
+        if not self._unsaved:
+            return
+        dim = len(self._vectors[self._unsaved[0]])
+        rows = np.zeros(len(self._unsaved), _record(dim))
+        rows["key"] = [np.void(bytes.fromhex(k)) for k in self._unsaved]
+        rows["vec"] = [self._vectors[k] for k in self._unsaved]
         self.directory.mkdir(parents=True, exist_ok=True)
-        keys = list(self._vectors)
-        mat = np.vstack([self._vectors[k] for k in keys]) if keys else np.zeros((0, 0), dtype="float32")
-        np.save(self.directory / "vectors.npy", mat)
-        (self.directory / "keys.json").write_text(json.dumps(keys))
+        with (self.directory / f"{dim}-{self._writer}.vec").open("ab") as f:
+            f.write(rows.tobytes())
+        self._unsaved.clear()
