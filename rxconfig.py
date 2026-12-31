@@ -5,6 +5,7 @@ import reflex as rx
 config = rx.Config(
     app_name="main",
     app_module_import="main",
+    backend_host="127.0.0.1",  # Reflex prints this as the link to open; its default, 0.0.0.0, does not open in a browser
     show_built_with_reflex=False,
     plugins=[
         rx.plugins.RadixThemesPlugin(
