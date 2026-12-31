@@ -53,7 +53,11 @@ def main() -> None:
         ap.error("--history must be 0 or more")
 
     repo = args.repo.resolve()
-    commit, commits = resolve(repo, args.at), 1 if args.history is None else args.history
+    try:
+        commit = resolve(repo, args.at)
+    except ValueError as exc:
+        ap.error(str(exc))
+    commits = 1 if args.history is None else args.history
     units_dir = Path(".cache/units") / repo.name
     if args.device == "cuda":
         embed_on_gpu(repo, commit, commits, units_dir)

@@ -129,7 +129,7 @@ class RepositoryIndexer:
         if commits == 1 or not shallow.exists():
             return True
         limit = [f"--max-count={commits}"] if commits else []
-        return not set(shallow.read_text().split()) & set(self._git(repo, "rev-list", "--topo-order", *limit, commit).split())
+        return not set(shallow.read_text().split()) & set(self._git(repo, "rev-list", "--date-order", *limit, commit).split())
 
     def fetch(self, owner: str, name: str, ref: str = "", commits: int = 1) -> tuple[Path, str]:
         """Make sure a version (default: the newest) and the commits before it are on disk; returns (repo, commit id)."""

@@ -62,7 +62,7 @@ query:    Gemma encodes the query --> Searcher (test scope, gated BM25 + RRF) --
 | `scripts/chunk_repo.py` | Inspect the chunker on a repository. |
 
 Data: `eval/node-red/queries.json` and `eval/browseros/queries.json` hold 50 hand-labelled questions each (30 dev, 20
-holdout); gold is resolved mechanically to chunker units. Tests: `uv run pytest` (85 tests, no models, dataset or GPU).
+holdout); gold is resolved mechanically to chunker units. Tests: `uv run pytest` (86 tests, no models, dataset or GPU).
 
 ## Known limitations
 

@@ -99,7 +99,7 @@ def by_commit(template: Git, tmp_path_factory: pytest.TempPathFactory) -> dict[s
 
 
 def commits_of(g: Git) -> list[str]:
-    return g("rev-list", "--topo-order", "--reverse", "HEAD").split()
+    return g("rev-list", "--date-order", "--reverse", "HEAD").split()
 
 
 def quiet(*_: object) -> None:
@@ -175,6 +175,21 @@ def test_history_equals_a_brute_force_walk_of_every_commit(template: Git, by_com
     assert all(n >= 0 for n in h.lineage)
     live = [n for n, current in zip(h.lineage, h.current, strict=True) if current]
     assert len(live) == len(set(live))
+
+
+def test_parallel_branches_are_ordered_by_date(tmp_path: Path):
+    """Both branches stay in use, so listing one after the other would call an old version the newest."""
+    g = Git(tmp_path / "project")
+    g.commit("0", {"up.js": UPLOAD.format(n=100)})
+    g("branch", "side")
+    for n in range(1, 7):
+        g("checkout", "-q", "side" if n % 2 else "main")
+        g.commit(str(n), {"up.js": UPLOAD.format(n=100 + n)})
+    g("merge", "-q", "-s", "ours", "--no-ff", "--no-commit", "side")
+    g.commit("7", {"up.js": None, "mail.js": MAIL})
+    h = read_history(g.path, "HEAD", UnitStore(tmp_path / "units"))
+    assert [c.subject for c in h.commits] == list("01234567")
+    assert [c.subject for c in read_history(g.path, "HEAD", UnitStore(tmp_path / "units"), 4).commits] == list("4567")
 
 
 def lineage_names(h, path_part: str) -> set[int]:

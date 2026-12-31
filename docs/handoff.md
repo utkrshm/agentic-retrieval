@@ -8,7 +8,7 @@ experiment. Written 2026-10-04.
 - Branch `feat/v1` (local; nothing has been pushed). It starts from the initial scaffold.
 - Search at any commit and across all versions (`commits.py`, `history.py`, `scripts/search_versions.py`, the version picker in the
   UI) is built on the local branch `feat/version-search`; see `experiments/10-version-search.md`.
-- Built and tested (85 tests): the tree-sitter chunker (Python, JavaScript, TypeScript, TSX), the vector cache, an exact FAISS
+- Built and tested (86 tests): the tree-sitter chunker (Python, JavaScript, TypeScript, TSX), the vector cache, an exact FAISS
   index per model, the gated BM25 lane with test-file scope, the `FusionSearcher` (Gemma top-50 re-scored by jina-code, Gemma
   and BM25), the demo backend that opens a GitHub repository, and the official-format benchmark run.
 - The Reflex demo UI (`main.py`, `rxconfig.py`, `assets/`, the `reflex` dependency) was built last and is being tested by hand.

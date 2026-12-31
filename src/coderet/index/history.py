@@ -53,7 +53,7 @@ class Version:
 
 @dataclass
 class History:
-    commits: list[Commit]  # oldest first, parents before children
+    commits: list[Commit]  # oldest first, parents before children, parallel branches by date
     units: list[Unit]  # distinct by embedded text
     first: list[int]  # per unit, a position in ``commits``
     last: list[int]
@@ -118,7 +118,7 @@ def read_history(repo: Path, head: str, store: UnitStore, max_commits: int | Non
                  progress: Callable[[int, int], None] | None = None) -> History:
     """Every distinct unit in ``head`` and the commits before it (the newest ``max_commits``, or all)."""
     limit = [f"--max-count={max_commits}"] if max_commits else []
-    log = git(repo, "log", "--topo-order", "--reverse", "--no-show-signature", *limit,
+    log = git(repo, "log", "--date-order", "--reverse", "--no-show-signature", *limit,
               "--format=%H%x00%P%x00%cs%x00%s", head, "--").decode("utf-8", "replace")
     rows = [line.split("\0", 3) for line in log.split("\n") if line]
     commits = [Commit(sha, date, subject) for sha, _, date, subject in rows]
