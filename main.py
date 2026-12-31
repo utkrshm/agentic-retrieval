@@ -207,19 +207,24 @@ def title_bar() -> rx.Component:
                                 text_align="center"), width="100%")
 
 
+def named_select(items: list[str], name: str, value: rx.Var, on_change) -> rx.Component:
+    """rx.select does not pass an accessible name on to its button."""
+    return rx.select.root(rx.select.trigger(custom_attrs={"aria-label": name}),
+                          rx.select.content(*[rx.select.item(i, value=i) for i in items]),
+                          value=value, on_change=on_change, size="2", disabled=State.opening)
+
+
 def version_picker() -> rx.Component:
     return rx.vstack(
         rx.hstack(
             label("Search in"),
-            rx.select([LATEST, ONE, ALL], value=State.scope, on_change=State.set_scope, size="2", disabled=State.opening,
-                      aria_label="Which versions to search"),
+            named_select([LATEST, ONE, ALL], "Which versions to search", State.scope, State.set_scope),
             rx.cond(State.scope == ONE,
                     rx.input(placeholder="v1.2.0, main or a full commit id", value=State.ref, on_change=State.set_ref,
                              on_key_down=State.link_key_down, size="2", width="380px", disabled=State.opening,
                              aria_label="Commit, tag or branch")),
             rx.cond(State.scope == ALL,
-                    rx.select(HISTORY, value=State.history, on_change=State.set_history, size="2", disabled=State.opening,
-                              aria_label="How much history")),
+                    named_select(HISTORY, "How much history", State.history, State.set_history)),
             spacing="3", align="center", wrap="wrap"),
         rx.cond(State.scope == ALL,
                 rx.text("The first time, every distinct version of the code is embedded, which can take a while. After that, only what is new.",

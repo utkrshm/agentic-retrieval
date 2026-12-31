@@ -278,6 +278,9 @@ Final pipeline (Gemma top-50 re-scored by jina-code, Gemma and BM25), measured; 
 | Node-RED, 50 questions | 0.908 | 0.88 | 0.96 |
 | BrowserOS, 50 questions | 0.777 | 0.66 | 1.00 |
 
+Searching all versions at once instead of one commit: BrowserOS is unchanged (60 commits), Node-RED drops to 0.859 MRR@10 with the same
+Recall@10 (4,225 commits); 19 of 20 questions about code that was since removed find it in the top 10.
+
 The blend weights used for each repository were chosen on the other repository. Fifty questions resolve only large
 differences, so these are evidence of direction, not a final score.
 

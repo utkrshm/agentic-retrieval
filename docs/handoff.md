@@ -65,4 +65,5 @@ The README has every command as its own block. The labelled repositories are clo
   submission; it is not yet run through MTEB.
 - A fresh third set of labelled questions is needed before any final claim: both current sets are exposed.
 - Whether to revisit an agent loop (planning, searching, reading, refining); the council advised against it without an LLM.
-- How well *old* code is found has no labelled questions yet: E13 only measures what searching all versions costs for current code.
+- Searching all versions passed its limit narrowly on Node-RED (E13: MRR@10 0.859 against 0.908 for one commit), and old code has only 20
+  questions, written by an AI agent (E14). More labelled questions, on a third repository, would settle both.
